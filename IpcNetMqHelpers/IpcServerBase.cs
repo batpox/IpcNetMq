@@ -67,7 +67,11 @@ namespace IpcNetMq.IpcNetMqHelpers
                 _ownerThread = Environment.CurrentManagedThreadId;
                 ServerSocket = new ResponseSocket();
                 ServerSocket.Options.Linger = TimeSpan.Zero;
+#if METALTOOLS_DISCOVERY
+                BindSocket();
+#else
                 ServerSocket.Bind(ServerAddress);
+#endif
                 IsBound = true;
                 return true;
             }
@@ -78,6 +82,11 @@ namespace IpcNetMq.IpcNetMqHelpers
                 return false;
             }
         }
+
+#if METALTOOLS_DISCOVERY
+        /// <summary>Binds the newly created response socket on its owning thread.</summary>
+        protected virtual void BindSocket() => ServerSocket.Bind(ServerAddress);
+#endif
 
         /// <summary>Disposes the current response socket on its owner thread and clears binding state.</summary>
         /// <param name="reason">An empty string on success, or the disposal failure description.</param>

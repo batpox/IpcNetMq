@@ -23,6 +23,51 @@ The library is intended for applications that need a clean process boundary betw
 - C# client, C# server, and interoperable Python server examples.
 - Out-of-process isolation: independent runtimes, dependencies, memory, failure handling, and restart behavior.
 
+## Optional LAN discovery (.NET 10)
+
+The discovery-enabled build uses the shared metalTools port pool and DNS-SD
+provider. The following example uses IPv4 on the local multicast link.
+
+```csharp
+using metalTools.PortDiscovery;
+using metalTools.ServiceDiscovery.Mdns;
+
+var discovery = MdnsDiscovery.OnLocalNetwork();
+using var server = IpcServerNetMq.Discoverable("Caster", discovery,
+    bindHost: "*", range: new TcpPortRange(51200, 51299));
+await server.RunIpcServerLoopOnBackgroundThreadAsync(HandleAction, stoppingToken);
+```
+
+In the client process:
+
+```csharp
+using var client = IpcClientNetMq.Discover("Viewer", "Caster", MdnsDiscovery.OnLocalNetwork());
+var reply = await client.CallIpcMethodAsync(request);
+```
+
+Omit the range to use the shared default pool. The server advertises
+`_ipcnetmq._tcp` after binding its socket and withdraws it on shutdown.
+The client verifies the named server with a read-only probe before sending
+application requests. A failed exchange closes the socket. The next call
+resolves the instance again, and the failed request is never replayed.
+Use a unique instance name. The probe checks protocol and instance identity.
+The JSON schema is unchanged, and fixed addresses remain available on all
+targets, including for Python peers. Use Bonjour on Windows or Avahi on Linux.
+
+Before publishing, build the matching metalTools packages (including the
+shared default pool) into a local NuGet feed. Use the same package version
+for both dependencies and pass it to restore/build/test and pack:
+
+```sh
+dotnet test IpcNetMq.Tests/IpcNetMq.Tests.csproj -c Release -f net10.0 -p:MetalToolsDiscoveryVersion=26.10.11.1
+```
+
+The normal build without this property keeps the fixed-endpoint API.
+A discovery-enabled release must reference metalTools versions available to
+its consumers. For a LAN smoke test, run the client before the server, then
+restart the server in a different explicit range and confirm a subsequent
+call rediscovers it.
+
 ## Requirements
 
 ### .NET

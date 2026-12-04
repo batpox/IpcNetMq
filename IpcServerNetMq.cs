@@ -1,3 +1,7 @@
+#if METALTOOLS_DISCOVERY
+using metalTools.PortDiscovery;
+using metalTools.ServiceDiscovery.Mdns;
+#endif
 using IpcNetMq.IpcNetMqHelpers;
 using NetMQ;
 using System;
@@ -20,6 +24,58 @@ namespace IpcNetMq
         /// <param name="name">The friendly server name.</param>
         /// <param name="address">The ZeroMQ endpoint to bind, such as tcp://127.0.0.1:5555.</param>
         public IpcServerNetMq(string name, string address) : base(address) { ServerName = name; }
+
+#if METALTOOLS_DISCOVERY
+        private MdnsDiscovery _discovery;
+        private string _instance;
+        private string _bindHost;
+        private TcpPortRange _range;
+        private IAsyncDisposable _announcement;
+
+        /// <summary>Creates a server that advertises its pooled TCP listener through DNS-SD.</summary>
+        public static IpcServerNetMq Discoverable(string instance, MdnsDiscovery discovery,
+            string bindHost = "*", TcpPortRange range = null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(instance);
+            ArgumentException.ThrowIfNullOrWhiteSpace(bindHost);
+            ArgumentNullException.ThrowIfNull(discovery);
+            return new IpcServerNetMq(instance, TcpPortRange.BuildAddress(bindHost, 1))
+            {
+                _discovery = discovery,
+                _instance = instance,
+                _bindHost = bindHost,
+                _range = range
+            };
+        }
+
+        /// <summary>Binds the actual response socket before advertising its selected port.</summary>
+        protected override void BindSocket()
+        {
+            if (_discovery == null)
+            {
+                base.BindSocket();
+                return;
+            }
+
+            bool TryBind(int port)
+            {
+                try
+                {
+                    ServerSocket.Bind(TcpPortRange.BuildAddress(_bindHost, port));
+                    return true;
+                }
+                catch (AddressAlreadyInUseException)
+                {
+                    return false;
+                }
+            }
+
+            int port = _range == null ? PortBinder.Bind(TryBind) : PortBinder.Bind(_range, TryBind);
+            _announcement = _discovery.AdvertiseAsync(_instance, IpcDiscoveryProtocol.ServiceType, port)
+                .GetAwaiter().GetResult();
+        }
+
+#endif
 
         /// <summary>Runs serial request processing on a dedicated thread and blocks until the server stops.</summary>
         /// <remarks>Dispose the server to stop this blocking call. Handler failures produce correlated error replies; handlers must return before shutdown can finish.</remarks>
@@ -61,6 +117,17 @@ namespace IpcNetMq
                 if (_request == null) throw new FormatException("A request packet is required.");
                 if (_request.SequenceNumber == int.MaxValue) throw new FormatException("Request sequence cannot be incremented.");
                 _awaitingReply = true;
+#if METALTOOLS_DISCOVERY
+                if (_discovery != null && _request.Action == IpcDiscoveryProtocol.Probe)
+                {
+                    SendReplyCore(new IpcPacket
+                    {
+                        Action = IpcDiscoveryProtocol.Probe,
+                        ReplyString = _instance
+                    });
+                    return null;
+                }
+#endif
                 return _request;
             }
             catch (Exception ex)
@@ -116,7 +183,22 @@ namespace IpcNetMq
         /// <returns>true if the socket closes; otherwise, false.</returns>
         protected override bool CloseSocket(out string reason)
         {
+#if METALTOOLS_DISCOVERY
+            EnsureSocketOwner();
+            var announcement = _announcement;
+            _announcement = null;
+            Exception announcementError = null;
+            try { announcement?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+            catch (Exception error) { announcementError = error; }
+#endif
             var closed = base.CloseSocket(out reason);
+#if METALTOOLS_DISCOVERY
+            if (closed && announcementError != null)
+            {
+                reason = announcementError.Message;
+                closed = false;
+            }
+#endif
             _awaitingReply = false;
             _request = null;
             return closed;
