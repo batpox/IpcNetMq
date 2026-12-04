@@ -25,4 +25,7 @@
 	<ItemGroup>
 		<Using Include="Xunit" />
 	</ItemGroup>
+    <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0' and '$(MetalToolsDiscoveryVersion)' != ''">
+        <DefineConstants>$(DefineConstants);METALTOOLS_DISCOVERY</DefineConstants>
+    </PropertyGroup>
 </Project>
