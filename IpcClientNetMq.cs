@@ -1,3 +1,8 @@
+#if METALTOOLS_DISCOVERY
+using System.Linq;
+using metalTools.PortDiscovery;
+using metalTools.ServiceDiscovery.Mdns;
+#endif
 using IpcNetMq.IpcNetMqHelpers;
 using IpcNetMqHelpers;
 using NetMQ;
@@ -50,6 +55,63 @@ namespace IpcNetMq
             ServerAddress = serverAddress;
         }
 
+#if METALTOOLS_DISCOVERY
+        private MdnsDiscovery _discovery;
+        private string _instance;
+
+        /// <summary>Creates a dispatcher client that resolves and verifies a named DNS-SD instance on connection.</summary>
+        public static IpcClientNetMq Discover(string clientName, string instance, MdnsDiscovery discovery)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(instance);
+            ArgumentNullException.ThrowIfNull(discovery);
+            return new IpcClientNetMq(clientName, null) { _discovery = discovery, _instance = instance };
+        }
+
+        private void ConnectDiscovered(CancellationToken token)
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _ioCts.Token);
+            var endpoints = _discovery.FindAsync(IpcDiscoveryProtocol.ServiceType, linked.Token)
+                .GetAwaiter().GetResult();
+            foreach (var endpoint in endpoints.Where(endpoint =>
+                endpoint.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                string.Equals(endpoint.Instance, _instance, StringComparison.OrdinalIgnoreCase))
+                .DistinctBy(endpoint => (endpoint.Address, endpoint.Port)))
+            {
+                linked.Token.ThrowIfCancellationRequested();
+                var address = TcpPortRange.BuildAddress(endpoint.Address.ToString(), endpoint.Port);
+                if (!OpenSocket(out _, address)) continue;
+                if (VerifyDiscovered(linked.Token)) return;
+                CloseSocket();
+            }
+
+            throw new InvalidOperationException($"No verified IPC endpoint was found for '{_instance}'.");
+        }
+
+        private bool VerifyDiscovered(CancellationToken token)
+        {
+            var probe = new IpcPacket { Action = IpcDiscoveryProtocol.Probe, ClientId = ClientName };
+            probe.SetSequenceNumber(1);
+            var timeout = TimeSpan.FromMilliseconds(500);
+            var json = JsonHelpers.SerializeToJsonString(probe);
+            if (!WaitFor(slice => ClientSocket.TrySendFrame(slice, json), timeout, token)) return false;
+            System.Collections.Generic.List<string> frames = null;
+            if (!WaitFor(slice => ClientSocket.TryReceiveMultipartStrings(slice, ref frames), timeout, token)
+                || frames.Count != 1) return false;
+
+            try
+            {
+                var reply = JsonHelpers.DeserializeFromJsonString(frames[0]);
+                return reply != null && reply.SequenceNumber == 2 && reply.ClientId == ClientName &&
+                    reply.Action == IpcDiscoveryProtocol.Probe &&
+                    string.Equals(reply.ReplyString, _instance, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return false;
+            }
+        }
+#endif
+
         private void ThrowIfDisposed()
         {
             if (disposedValue) throw new ObjectDisposedException(nameof(IpcClientNetMq));
@@ -61,20 +123,21 @@ namespace IpcNetMq
                 throw new InvalidOperationException("The socket must be used and closed on its owning thread.");
         }
 
-        private bool OpenSocket(out string reason)
+        private bool OpenSocket(out string reason, string address = null)
         {
             CheckOwner();
             CloseSocket();
             reason = "";
             try
             {
-                if (string.IsNullOrWhiteSpace(ServerAddress)) throw new ArgumentException("A server address is required.");
+                if (address == null) address = ServerAddress;
+                if (string.IsNullOrWhiteSpace(address)) throw new ArgumentException("A server address is required.");
                 OwnerThreadId = Environment.CurrentManagedThreadId;
                 ClientSocket = new RequestSocket();
                 ClientSocket.Options.Linger = TimeSpan.Zero;
                 ClientSocket.Options.SendHighWatermark = 100;
                 ClientSocket.Options.ReceiveHighWatermark = 100;
-                ClientSocket.Connect(ServerAddress);
+                ClientSocket.Connect(address);
                 return true;
             }
             catch (Exception ex)
@@ -104,6 +167,9 @@ namespace IpcNetMq
             lock (_ioLock)
             {
                 ThrowIfDisposed();
+#if METALTOOLS_DISCOVERY
+                if (_discovery != null) throw new InvalidOperationException("Discovered connections require dispatcher mode.");
+#endif
                 if (_ioThread != null) throw new InvalidOperationException("Dispatcher mode owns its connection automatically.");
                 _manualMode = true;
                 return OpenSocket(out reason);
@@ -262,7 +328,16 @@ namespace IpcNetMq
                     {
                         wi.Token.ThrowIfCancellationRequested();
                         _ioCts.Token.ThrowIfCancellationRequested();
-                        if (ClientSocket == null && !OpenSocket(out var reason)) throw new InvalidOperationException(reason);
+                        if (ClientSocket == null)
+                        {
+#if METALTOOLS_DISCOVERY
+                            if (_discovery != null)
+                                ConnectDiscovered(wi.Token);
+                            else
+#endif
+                            if (!OpenSocket(out var reason))
+                                throw new InvalidOperationException(reason);
+                        }
                         SequenceNbr = checked(SequenceNbr + 2);
                         wi.Request.SetSequenceNumber(SequenceNbr);
                         var json = JsonHelpers.SerializeToJsonString(wi.Request);
