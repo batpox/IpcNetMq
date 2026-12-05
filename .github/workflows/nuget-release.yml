@@ -1,0 +1,91 @@
+name: Publish IpcNetMq to NuGet
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: startsWith(github.ref_name, 'v')
+    runs-on: windows-latest
+    env:
+      METALTOOLS_VERSION: ${{ vars.METALTOOLS_DISCOVERY_VERSION }}
+      NUGET_PACKAGES: ${{ runner.temp }}\ipc-release-packages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Test and pack using published dependencies
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          if ($version -notmatch '^\d{2}\.\d{1,2}\.\d{1,2}\.\d{1,2}$') {
+            throw "Expected a vyy.mm.dd.HH release tag."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:METALTOOLS_VERSION) -or $env:METALTOOLS_VERSION.Contains('-')) {
+            throw "Set METALTOOLS_DISCOVERY_VERSION to the stable metalTools release on NuGet.org."
+          }
+
+          $source = 'https://api.nuget.org/v3/index.json'
+          $properties = @(
+            "-p:Version=$version"
+            "-p:AssemblyVersion=$version"
+            "-p:FileVersion=$version"
+            "-p:MetalToolsDiscoveryVersion=$env:METALTOOLS_VERSION"
+            '-p:GeneratePackageOnBuild=false'
+          )
+          $tests = 'IpcNetMq.Tests/IpcNetMq.Tests.csproj'
+          dotnet restore $tests --source $source @properties
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test $tests -c Release --no-restore @properties
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet pack IpcNetMq.csproj -c Release --no-restore -o artifacts @properties
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $package = @(Get-ChildItem artifacts -Filter 'IpcNetMq.*.nupkg')
+          if ($package.Count -ne 1) { throw "Expected one IpcNetMq package." }
+          $candidateVersion = $package[0].BaseName.Substring('IpcNetMq.'.Length)
+          $candidateFeed = (Resolve-Path artifacts).Path
+          $probe = Join-Path $env:RUNNER_TEMP 'ipc-package-probe'
+          dotnet new classlib -f net10.0 --no-restore -o $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet add "$probe/ipc-package-probe.csproj" package IpcNetMq --version "[$candidateVersion]" --no-restore
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet restore "$probe/ipc-package-probe.csproj" --source $candidateFeed --source $source --packages "$probe/packages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipc-nuget
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: nuget-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ipc-nuget
+          path: artifacts
+      - name: Get short-lived NuGet key
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push validated package
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push artifacts/IpcNetMq.*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
