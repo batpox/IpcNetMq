@@ -1,6 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>26.10.10.10</Version>
+    <Version>26.12.04.17</Version>
     <Authors>Daniel T. Houck</Authors>
     <Company>batpox/metalBlender</Company>
     <TargetFrameworks>net48;net8.0;net10.0</TargetFrameworks>
@@ -21,8 +21,8 @@
     <PackageRequireLicenseAcceptance>True</PackageRequireLicenseAcceptance>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
-    <AssemblyVersion>26.10.10.10</AssemblyVersion>
-    <FileVersion>26.10.10.10</FileVersion>
+    <AssemblyVersion>26.12.04.17</AssemblyVersion>
+    <FileVersion>26.12.04.17</FileVersion>
     <GenerateDocumentationFile>True</GenerateDocumentationFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <SignAssembly>False</SignAssembly>
