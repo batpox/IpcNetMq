@@ -38,12 +38,15 @@ jobs:
             "-p:AssemblyVersion=$version"
             "-p:FileVersion=$version"
             "-p:MetalToolsDiscoveryVersion=$env:METALTOOLS_VERSION"
+            '-p:Configuration=Release'
             '-p:GeneratePackageOnBuild=false'
           )
           $tests = 'IpcNetMq.Tests/IpcNetMq.Tests.csproj'
           dotnet restore $tests --source $source @properties
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet test $tests -c Release --no-restore @properties
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet restore IpcNetMq.csproj --source $source @properties
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet pack IpcNetMq.csproj -c Release --no-restore -o artifacts @properties
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
