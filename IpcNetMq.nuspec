@@ -12,16 +12,16 @@
     <license type="expression">MIT</license>
     <dependencies>
       <group targetFramework="net48">
-        <dependency id="NetMQ" version="4.0.4.3" />
-        <dependency id="System.Text.Json" version="10.0.11" />
+        <dependency id="NetMQ" version="4.0.4.5" />
+        <dependency id="System.Text.Json" version="10.0.15" />
       </group>
       <group targetFramework="net8.0">
-        <dependency id="NetMQ" version="4.0.4.3" />
-        <dependency id="System.Text.Json" version="10.0.11" />
+        <dependency id="NetMQ" version="4.0.4.5" />
+        <dependency id="System.Text.Json" version="10.0.15" />
       </group>
       <group targetFramework="net10.0">
-        <dependency id="NetMQ" version="4.0.4.3" />
-        <dependency id="System.Text.Json" version="10.0.11" />
+        <dependency id="NetMQ" version="4.0.4.5" />
+        <dependency id="System.Text.Json" version="10.0.15" />
       </group>
     </dependencies>
   </metadata>

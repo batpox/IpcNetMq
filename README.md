@@ -70,8 +70,8 @@ different explicit range and confirm a subsequent call rediscovers it.
 - .NET 10 SDK for the supplied C# examples.
 - .NET 8 and .NET 10 SDKs/runtimes for the multi-target test project.
 - Visual Studio 2026 or the `dotnet` command-line tools.
-- NetMQ 4.0.4.3.
-- System.Text.Json 10.0.11.
+- NetMQ 4.0.4.5.
+- System.Text.Json 10.0.15.
 
 The library itself targets:
 
