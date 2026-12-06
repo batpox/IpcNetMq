@@ -52,21 +52,16 @@ application requests. A failed exchange closes the socket. The next call
 resolves the instance again, and the failed request is never replayed.
 Use a unique instance name. The probe checks protocol and instance identity.
 The JSON schema is unchanged, and fixed addresses remain available on all
-targets, including for Python peers. Use Bonjour on Windows or Avahi on Linux.
+targets, including for Python peers. Windows uses its built-in DNS-SD API. Linux uses Avahi.
 
-Before publishing, build the matching metalTools packages (including the
-shared default pool) into a local NuGet feed. Use the same package version
-for both dependencies and pass it to restore/build/test and pack:
+For local development, pass `-p:MetalToolsDiscoveryVersion=<version>` to the
+build or test command, using the same version of both metalTools packages from
+NuGet.org or a configured local feed. A source build without this property
+keeps the fixed-endpoint API. The NuGet release workflow enables discovery
+for .NET 10 and retains fixed endpoints on all three targets.
 
-```sh
-dotnet test IpcNetMq.Tests/IpcNetMq.Tests.csproj -c Release -f net10.0 -p:MetalToolsDiscoveryVersion=26.10.11.1
-```
-
-The normal build without this property keeps the fixed-endpoint API.
-A discovery-enabled release must reference metalTools versions available to
-its consumers. For a LAN smoke test, run the client before the server, then
-restart the server in a different explicit range and confirm a subsequent
-call rediscovers it.
+For a LAN smoke test, start the client first, then restart the server in a
+different explicit range and confirm a subsequent call rediscovers it.
 
 ## Requirements
 
@@ -75,8 +70,8 @@ call rediscovers it.
 - .NET 10 SDK for the supplied C# examples.
 - .NET 8 and .NET 10 SDKs/runtimes for the multi-target test project.
 - Visual Studio 2026 or the `dotnet` command-line tools.
-- NetMQ 4.0.4.3.
-- System.Text.Json 10.0.11.
+- NetMQ 4.0.4.5.
+- System.Text.Json 10.0.15.
 
 The library itself targets:
 
@@ -599,7 +594,7 @@ Confirm that the file being edited is the same file shown in the traceback. In p
 - One client socket has at most one request in flight.
 - Server handlers run serially.
 - The transport is not a durable queue.
-- Authentication, encryption, authorization, schema negotiation, and service discovery are outside the current library.
+- Authentication, encryption, authorization, and schema negotiation are outside the current library.
 - TCP endpoints exposed beyond loopback require application-specific network security.
 - Large binary payloads are not optimized; the current protocol is JSON-oriented.
 - Higher concurrency may eventually require multiple clients/workers or a different ZeroMQ pattern such as ROUTER/DEALER.
@@ -661,23 +656,29 @@ used below must be the NuGet username associated with the policy, not an email a
 For private repositories, NuGet may initially activate the policy for seven days;
 a successful publish makes that activation permanent.
 
-To publish:
+### Each release
 
-1. Commit the desired `yy.mm.dd.HH` version consistently in the project, assembly
-   metadata, and legacy nuspec, and merge it into `main`.
-2. Open **Actions > Publish NuGet > Run workflow** in this GitHub repository.
-3. Select **main**, enter your NuGet.org profile username, leave **dry_run** unchecked,
-   and click **Run workflow**.
-4. The workflow builds the solution (net48/net8/net10 library targets), runs .NET 8/10
-   tests, packs the project, and authenticates via `NuGet/login@v1` immediately before
-   publishing the package and its paired symbol package.
+1. Publish `metalTools.PortDiscovery` and `metalTools.ServiceDiscovery.Mdns`
+   at the same version and wait until both are available on NuGet.org.
+   Use a metalTools release with native Windows DNS-SD support.
+   See the [metalTools release procedure](https://github.com/batpox/metalTools#publish-to-nugetorg).
+2. Commit a new `yy.mm.dd.HH` IpcNetMq version in `IpcNetMq.csproj`,
+   `Properties/AssemblyInfo.cs`, and the legacy nuspec. Merge into `main`.
+3. In GitHub, open **Actions → Publish NuGet → Run workflow**. Select
+   `main`, enter your NuGet.org username, and enter the published metalTools
+   version exactly as NuGet.org displays it in **metaltools_version**.
+   Check **dry_run** for the first run.
+4. Confirm the run succeeds. Download the `nuget-release` artifact and
+   inspect the `.nupkg` manifest. The .NET 10 dependency group should include
+   both metalTools packages at the selected version. The .NET Framework 4.8
+   and .NET 8 groups should have neither dependency.
+5. Run the same workflow with **dry_run** unchecked. It builds and tests the
+   discovery-enabled configuration, packs IpcNetMq, then obtains a temporary
+   push key through `NuGet/login@v1` and publishes the package and symbols.
+   After indexing, verify the new IpcNetMq version on NuGet.org.
 
-Check **dry_run** to build and test without publishing. Download the resulting packages
-from the run's `nuget-release` artifact. The publishing job receives OIDC permission;
-the build job does not.
-
-The workflow publishes the version already committed in `IpcNetMq.csproj`; it does not
-change versions automatically. NuGet.org rejects a package version that already exists.
-A failed NuGet login usually indicates a mismatched username or trusted policy.
+The workflow publishes the version committed in `IpcNetMq.csproj`.
+NuGet.org rejects an existing version. A failed login usually indicates
+a mismatched username or trusted policy.
 
 See [NuGet Trusted Publishing documentation](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing).
